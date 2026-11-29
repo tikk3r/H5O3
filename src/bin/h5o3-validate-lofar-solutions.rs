@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use ndarray::{Array3, ArrayD, Axis, Ix3, Zip};
 
@@ -18,7 +18,15 @@ const PI: f64 = std::f64::consts::PI;
 const TAU: f64 = 2.0 * PI;
 
 fn normalise_phase(value: f64) -> f64 {
-    (value + PI).rem_euclid(TAU) - PI
+    if value >= -PI && value < PI {
+        value
+    } else if value >= PI && value < 3.0 * PI {
+        value - TAU
+    } else if value >= -3.0 * PI && value < -PI {
+        value + TAU
+    } else {
+        (value + PI).rem_euclid(TAU) - PI
+    }
 }
 
 fn nanmean(values: impl IntoIterator<Item = f64>) -> f64 {
@@ -510,7 +518,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::{IxDyn, array};
+    use ndarray::{array, IxDyn};
 
     #[test]
     fn source_id_matches_or_uses_basename() {
@@ -532,6 +540,44 @@ mod tests {
         assert!(accept_solutions(Some(f64::NAN), 0.8));
         assert!(accept_solutions(None, f64::NAN));
         assert!(!accept_solutions(None, 0.49));
+    }
+
+    #[test]
+    fn normalise_fast_path_matches_euclidean_remainder() {
+        let reference = |value: f64| (value + PI).rem_euclid(TAU) - PI;
+        let mut values = vec![
+            -3.0 * PI,
+            -PI,
+            -0.0,
+            0.0,
+            PI,
+            3.0 * PI,
+            -100.0 * TAU,
+            100.0 * TAU,
+            -1e100,
+            1e100,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        values.extend((0..=6000).map(|index| -3.0 * PI + 6.0 * PI * index as f64 / 6000.0));
+
+        for value in values {
+            let actual = normalise_phase(value);
+            let expected = reference(value);
+            if expected.is_nan() {
+                assert!(actual.is_nan(), "value={value}");
+            } else {
+                assert!(
+                    (actual - expected).abs() <= 2e-15,
+                    "value={value}, actual={actual}, expected={expected}"
+                );
+                assert!(
+                    (-PI..PI).contains(&actual),
+                    "value={value}, actual={actual}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -3,7 +3,8 @@
 
 use anyhow::bail;
 use hdf5::file;
-use ndarray::{array, Array1, ArrayD};
+use ndarray::parallel::prelude::*;
+use ndarray::{Array1, ArrayD, Axis, array};
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -230,7 +231,11 @@ impl SolTab {
 
     pub fn get_flagged_fraction(&self) -> f64 {
         let weights = self.get_weights();
-        let total_flags = weights.sum() as f64;
+        let total_flags: f64 = weights
+            .axis_iter(Axis(0))
+            .into_par_iter()
+            .map(|row| row.sum())
+            .sum();
         let fraction = 1.0 - (total_flags / weights.len() as f64);
         fraction
     }
@@ -259,15 +264,20 @@ impl SolTab {
         st.read_1d::<f64>().unwrap()
     }
 
-    pub fn get_frequencies(&self) -> Result<Array1<f64>, hdf5::Error> {
+    pub fn get_frequencies(&self) -> Array1<f64> {
         let full_st_name = self.get_full_name();
         let st = self
             ._h5parm
             .group(&full_st_name)
             .unwrap()
-            .dataset("freq")?
-            .read_1d::<f64>();
-        st
+            .dataset("freq")
+            .unwrap_or_else(|_err| {
+                panic!(
+                    "Failed to read times for SolTab {}",
+                    stringify!(full_st_name)
+                )
+            });
+        st.read_1d::<f64>().unwrap()
     }
 
     pub fn get_antennas(&self) -> Array1<hdf5::types::FixedAscii<9>> {
@@ -376,4 +386,11 @@ pub enum SolTabKind {
     RotationMeasure,
     Tec,
     Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub enum PolType {
+    Scalar,
+    Diagonal,
+    FullJones,
 }
